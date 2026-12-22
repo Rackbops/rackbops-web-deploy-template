@@ -1,10 +1,11 @@
 name: release
 
-# Build and publish the amd64 container image on a version tag. Copy to
+# Build and publish the container image on a version tag (amd64 by default; opt-in arm64 below). Copy to
 # .github/workflows/release.yml and fill the <PLACEHOLDERS>.
 #
-# ghcr.io/<owner>/<app>, linux/amd64 only (Rackbops/Tooling#1163: the fleet is x86_64 and nothing
-# pulls an arm64 image; an arm64 leg only ran under slow QEMU emulation), authenticated with the
+# ghcr.io/<owner>/<app>, linux/amd64 by default (Rackbops/Tooling#1163 dropped the always-on arm64
+# leg: the fleet was x86_64, nothing pulled an arm64 image and it only ran under QEMU emulation),
+# authenticated with the
 # built-in GITHUB_TOKEN (packages: write) -- no PAT needed. A GHCR package's org visibility is a
 # one-time setting applied AFTER the first publish (it cannot be set before the package exists).
 #
@@ -12,17 +13,18 @@ name: release
 # self-hosted Docker-in-Docker pool swaps it for `[self-hosted, docker]`, as Rackbops' private
 # repos do (artifact-console, research-triage, discord-mcp) -- never on a public repo; see
 # image-ratchet.md, "The runner". When you swap, also add a job-level `timeout-minutes` (30 covers
-# an image build): a self-hosted pool slot is shared, and GitHub's default is 360 minutes. No QEMU
-# step either way: the image is amd64-only, and on a privileged DinD runner setup-qemu would
-# register binfmt handlers in the host kernel.
+# an image build): a self-hosted pool slot is shared, and GitHub's default is 360 minutes. The
+# normal amd64 release has no QEMU step, and on a privileged DinD runner setup-qemu would register
+# binfmt handlers in the host kernel, so do not tick `arm64` there.
 #
 # Opt-in arm64 (manual only): run this workflow by hand (workflow_dispatch) with `arm64` ticked and
 # it builds linux/arm64 INSTEAD of amd64 and pushes ONLY `:<version>-arm64`. It never pushes the
 # plain version tag or `:latest`, so a box following `:latest` or a pinned `:<version>` (deploy-pull.sh)
 # sees no new digest and recreates nothing. Use it to put an app on an Arm host (for example an
 # Oracle Ampere A1 VM) before that move: the image is only pulled by the host that asks for the
-# `-arm64` tag. It runs under QEMU emulation (slow: allow 20+ minutes for a Node image), so it needs
-# the hosted `ubuntu-latest` runner; leave it unticked on the DinD pool, where setup-qemu is not wanted.
+# `-arm64` tag. It runs under QEMU emulation, which is slow (how slow is not measured here), so run
+# it on the hosted `ubuntu-latest` runner (a recommendation, not enforced by this file); GitHub's native
+# arm64 hosted runners would avoid QEMU but were not tried here.
 #
 # Reference consumer: Rackbops/kenzen's own .github/workflows/release.yml, which this file is
 # adapted from (Tooling#478 K4-6).
@@ -35,7 +37,7 @@ on:
         description: "existing tag to build and publish the image for"
         required: true
       arm64:
-        description: "build linux/arm64 under QEMU and push only <version>-arm64 (never :latest); hosted runner only"
+        description: "build linux/arm64 under QEMU and push only <version>-arm64 (never :latest); hosted runner recommended"
         type: boolean
         default: false
 
