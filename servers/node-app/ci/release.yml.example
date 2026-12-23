@@ -15,8 +15,10 @@ name: release
 # (a public repo can use `ubuntu-24.04-arm`; a private repo on the Free plan cannot) but a native
 # build needs a per-arch job plus a manifest-merge step, which this file does not do.
 #
-# A repo that must stay amd64-only (no Arm host, or an arch-specific dependency) changes the default
-# `platforms:` below to `linux/amd64` and deletes the QEMU step: the file then behaves as it did.
+# A repo that must stay amd64-only (no Arm host, or an arch-specific dependency) sets the `platforms:`
+# ternary in the build step to plain `linux/amd64`, deletes the QEMU step and the `arm64` input, and
+# drops the arm64 branch and the two-platform assertion from the verify step: the file then behaves
+# as it did.
 #
 # Runner: ubuntu-latest as written, which is right for a PUBLIC repo. A PRIVATE repo with a
 # self-hosted Docker-in-Docker pool swaps it for `[self-hosted, docker]`, as Rackbops' private
@@ -25,7 +27,8 @@ name: release
 # an amd64 build; QEMU needs more, so size it to the measured build) -- a self-hosted pool slot is
 # shared, and GitHub's default is 360 minutes. On a privileged DinD runner setup-qemu would register
 # binfmt handlers in the host kernel, so such a repo deletes the QEMU step and builds `linux/amd64`
-# only (or moves the image job to a hosted runner).
+# only (or moves the image job to a hosted runner). The verify step also needs `jq` on the runner
+# (present on ubuntu-latest; check the DinD image has it).
 #
 # Manual arm64-only run (workflow_dispatch with `arm64` ticked): builds linux/arm64 ALONE and pushes
 # ONLY `:<version>-arm64`. It never pushes the plain version tag or `:latest`, so a box following
