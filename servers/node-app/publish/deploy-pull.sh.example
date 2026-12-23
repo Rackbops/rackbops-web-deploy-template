@@ -22,6 +22,18 @@ SERVICE="<app>"                 # the compose service whose image is swapped
 
 cd "$STACK_DIR" || exit 1
 
+# One run at a time (#139). Without this, a manual `docker compose up -d` (or a second deploy-pull)
+# landing between this script's `pull` and its `up -d --force-recreate` races it: both recreate the
+# service and collide on its fixed container_name, so one fails with a name conflict. -n makes a run
+# that finds the lock taken exit 0 and let the holder finish -- the timer's next run re-checks anyway.
+# The lock is held by fd 9 for the life of the script and released when it exits. An operator running
+# `docker compose up -d` by hand should take the same lock (README, "The deploy-pull timer").
+exec 9>"$STACK_DIR/.deploy-pull.lock"
+if ! flock -n 9; then
+  echo "<app>: another deploy-pull holds $STACK_DIR/.deploy-pull.lock -- skipping this run."
+  exit 0
+fi
+
 # Private registry: authenticate before pulling. Read the read:packages credential from .env with
 # grep -- NOT `source .env`, so arbitrary .env content is never executed. A repeat login is a no-op.
 # Compose accepts a quoted value (REGISTRY_TOKEN="ghp_...") and strips the quotes; grep|cut keeps

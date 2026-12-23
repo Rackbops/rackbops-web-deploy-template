@@ -237,6 +237,12 @@ documented:
 Either way the **sidecar** stays pinned (see [Container lockdown](#container-lockdown-recommended)):
 nothing verifies a `cloudflared` you didn't choose.
 
+**Running `compose up` by hand while the timer is live:** `deploy-pull.sh` holds an exclusive
+`flock` on `<stack dir>/.deploy-pull.lock` for its whole run and skips (exit 0) when another run
+holds it, so two deploy-pulls never race. A manual `docker compose up -d` doesn't take that lock on
+its own; wrap it so it waits for a run in progress instead of colliding on the container name:
+`flock /opt/stacks/<app>/.deploy-pull.lock docker compose up -d`.
+
 ## Updating
 
 - **New image** (a new tag/digest published) → nothing to do by hand: the timer's next tick pulls it
