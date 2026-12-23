@@ -224,6 +224,26 @@ output="$(PATH="$shim_dir:$PATH" DOCKER_CALL_LOG="$log" LOGIN_LOG="$login_log" W
 if grep -qx 'stdin=tok' "$login_log"; then pass "case8: CRLF-terminated quoted token is unquoted"; else fail "case8: login stdin was: $(cat "$login_log")"; fi
 rm -rf "$stack" "$shim_dir"; rm -f "$sut" "$log" "$login_log"
 
+# ---------------------------------------------------------------------------
+echo "=== Case 9: another run holds the deploy lock -> skip, exit 0, touch nothing (#139) ==="
+stack="$(make_stack)"; sut="$(make_sut "$stack")"; shim_dir="$(make_docker_shim)"; log="$(mktemp)"
+( exec 8>"$stack/.deploy-pull.lock"; flock 8; sleep 30 ) &
+holder=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -e "$stack/.deploy-pull.lock" ]] && break; sleep 0.2; done
+sleep 0.3
+output="$(PATH="$shim_dir:$PATH" DOCKER_CALL_LOG="$log" WANT_ID="sha256:new" CONTAINER_ID="c1" \
+  HAVE_ID="sha256:old" bash "$sut" 2>&1)"
+rc=$?
+if [[ $rc -eq 0 ]]; then pass "case9: exits 0 while the lock is held"; else fail "case9: expected exit 0, got $rc (output: $output)"; fi
+if grep -q "another deploy-pull holds" <<<"$output"; then pass "case9: says why it skipped"; else fail "case9: output: $output"; fi
+if [[ -s "$log" ]]; then fail "case9: docker was called while the lock was held: $(cat "$log")"; else pass "case9: no docker call at all"; fi
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+# Lock released -> the very next run proceeds normally.
+output="$(PATH="$shim_dir:$PATH" DOCKER_CALL_LOG="$log" WANT_ID="sha256:new" CONTAINER_ID="c1" \
+  HAVE_ID="sha256:old" bash "$sut" 2>&1)"
+if grep -q "compose up" "$log"; then pass "case9: runs normally once the lock is free"; else fail "case9: no recreate after lock release: $output"; fi
+rm -rf "$stack" "$shim_dir"; rm -f "$sut" "$log"
+
 echo
 echo "$pass_count passed, $fail_count failed"
 [[ $fail_count -eq 0 ]]

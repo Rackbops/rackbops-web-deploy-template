@@ -237,6 +237,16 @@ documented:
 Either way the **sidecar** stays pinned (see [Container lockdown](#container-lockdown-recommended)):
 nothing verifies a `cloudflared` you didn't choose.
 
+**Running `compose up` by hand while the timer is live:** `deploy-pull.sh` holds an exclusive
+`flock` on `<stack dir>/.deploy-pull.lock` for its whole run and skips (exit 0) when another run
+holds it, so two deploy-pulls never race. A manual `docker compose up -d` doesn't take that lock on
+its own; wrap it so it waits for a run in progress instead of colliding on the container name:
+`sudo -u <user> flock /opt/stacks/<app>/.deploy-pull.lock docker compose up -d`. Run it as the
+timer's `<user>`, not as root: if root creates the lock file first, the timer's `<user>` can't open
+it and every run fails until you `chown` it. The stack directory must be writable by `<user>` (the
+setup above does that), and if the stack directory is a git clone, add `.deploy-pull.lock` to its
+`.gitignore`.
+
 ## Updating
 
 - **New image** (a new tag/digest published) → nothing to do by hand: the timer's next tick pulls it
