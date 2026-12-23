@@ -1,30 +1,45 @@
 name: release
 
-# Build and publish the container image on a version tag (amd64 by default; opt-in arm64 below). Copy to
+# Build and publish the container image on a version tag: ONE multi-arch manifest
+# (linux/amd64 + linux/arm64) under `:<version>` and, for the newest stable tag, `:latest`. Copy to
 # .github/workflows/release.yml and fill the <PLACEHOLDERS>.
 #
-# ghcr.io/<owner>/<app>, linux/amd64 by default (Rackbops/Tooling#1163 dropped the always-on arm64
-# leg: the fleet was x86_64, nothing pulled an arm64 image and it only ran under QEMU emulation),
-# authenticated with the
-# built-in GITHUB_TOKEN (packages: write) -- no PAT needed. A GHCR package's org visibility is a
-# one-time setting applied AFTER the first publish (it cannot be set before the package exists).
+# ghcr.io/<owner>/<app>, authenticated with the built-in GITHUB_TOKEN (packages: write) -- no PAT
+# needed. A GHCR package's org visibility is a one-time setting applied AFTER the first publish
+# (it cannot be set before the package exists).
+#
+# Multi-arch by default (this file was amd64-only after Rackbops/Tooling#1163 dropped an always-on
+# arm64 leg that nothing pulled; the fleet now has an Arm host, the Oracle Ampere A1 VM, so an arm64
+# image is pulled again). The arm64 half is built under QEMU emulation on the hosted runner, which is
+# slow (how slow is not measured here). GitHub's native arm64 hosted runners would avoid QEMU
+# (a public repo can use `ubuntu-24.04-arm`; a private repo on the Free plan cannot) but a native
+# build needs a per-arch job plus a manifest-merge step, which this file does not do.
+#
+# A repo that must stay amd64-only (no Arm host, or an arch-specific dependency) sets the `platforms:`
+# ternary in the build step to plain `linux/amd64`, deletes the QEMU step and the `arm64` input, and
+# drops the arm64 branch and the two-platform assertion from the verify step: the file then behaves
+# as it did.
 #
 # Runner: ubuntu-latest as written, which is right for a PUBLIC repo. A PRIVATE repo with a
 # self-hosted Docker-in-Docker pool swaps it for `[self-hosted, docker]`, as Rackbops' private
 # repos do (artifact-console, research-triage, discord-mcp) -- never on a public repo; see
 # image-ratchet.md, "The runner". When you swap, also add a job-level `timeout-minutes` (30 covers
-# an image build): a self-hosted pool slot is shared, and GitHub's default is 360 minutes. The
-# normal amd64 release has no QEMU step, and on a privileged DinD runner setup-qemu would register
-# binfmt handlers in the host kernel, so do not tick `arm64` there.
+# an amd64 build; QEMU needs more, so size it to the measured build) -- a self-hosted pool slot is
+# shared, and GitHub's default is 360 minutes. On a privileged DinD runner setup-qemu would register
+# binfmt handlers in the host kernel, so such a repo deletes the QEMU step and builds `linux/amd64`
+# only (or moves the image job to a hosted runner). The verify step also needs `jq` on the runner
+# (present on ubuntu-latest; check the DinD image has it).
 #
-# Opt-in arm64 (manual only): run this workflow by hand (workflow_dispatch) with `arm64` ticked and
-# it builds linux/arm64 INSTEAD of amd64 and pushes ONLY `:<version>-arm64`. It never pushes the
-# plain version tag or `:latest`, so a box following `:latest` or a pinned `:<version>` (deploy-pull.sh)
-# sees no new digest and recreates nothing. Use it to put an app on an Arm host (for example an
-# Oracle Ampere A1 VM) before that move: the image is only pulled by the host that asks for the
-# `-arm64` tag. It runs under QEMU emulation, which is slow (how slow is not measured here), so run
-# it on the hosted `ubuntu-latest` runner (a recommendation, not enforced by this file); GitHub's native
-# arm64 hosted runners would avoid QEMU but were not tried here.
+# Manual arm64-only run (workflow_dispatch with `arm64` ticked): builds linux/arm64 ALONE and pushes
+# ONLY `:<version>-arm64`. It never pushes the plain version tag or `:latest`, so a box following
+# `:latest` or a pinned `:<version>` (deploy-pull.sh) sees no new digest and recreates nothing. Use
+# it to try an app on an Arm host before the first multi-arch release, or to test arm64 alone.
+#
+# Adopting this into a repo that has the older amd64-only copy: the next release's `:<version>` and
+# `:latest` become a manifest LIST that every host resolves to its own architecture. deploy-pull.sh
+# decides by comparing the running container's image `.Id` with the image the tag resolves to on
+# that host, so an amd64 host should see the ordinary new-release change and nothing extra (this is
+# read from the script, not yet observed on a real host).
 #
 # Reference consumer: Rackbops/kenzen's own .github/workflows/release.yml, which this file is
 # adapted from (Tooling#478 K4-6).
@@ -37,7 +52,7 @@ on:
         description: "existing tag to build and publish the image for"
         required: true
       arm64:
-        description: "build linux/arm64 under QEMU and push only <version>-arm64 (never :latest); hosted runner recommended"
+        description: "build linux/arm64 ALONE under QEMU and push only <version>-arm64 (never :latest or the plain version); leave unticked for the normal multi-arch release"
         type: boolean
         default: false
 
@@ -70,9 +85,9 @@ jobs:
         with:
           node-version: "24"
 
-      # Only for the opt-in arm64 run. Skipped on every normal (amd64) release.
-      - name: Set up QEMU (arm64 run only)
-        if: ${{ inputs.arm64 }}
+      # Emulation for the arm64 half of the default multi-arch build, and for the arm64-only run.
+      # Delete this step on a repo that builds linux/amd64 only (see the header).
+      - name: Set up QEMU (arm64 emulation)
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
@@ -129,9 +144,31 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
+          # Default: one multi-arch manifest. The arm64-only run builds arm64 alone.
+          platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64,linux/arm64' }}
           push: true
+          # No attestation entries, so the index lists exactly the platforms built (and the verify
+          # step below can assert that).
+          provenance: false
           # An arm64 run pushes only <version>-arm64: no plain version tag, never :latest.
           tags: |
             ghcr.io/<owner>/<app>:${{ steps.meta.outputs.version }}${{ inputs.arm64 && '-arm64' || '' }}
             ${{ steps.meta.outputs.latest == 'true' && !inputs.arm64 && 'ghcr.io/<owner>/<app>:latest' || '' }}
+
+      # Fail the run if the pushed manifest is not what the mode promised. Only the tag this run
+      # pushed is read; a run never touches any other tag.
+      - name: Confirm the pushed platforms
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ARM64_ONLY: ${{ inputs.arm64 && 'true' || 'false' }}
+        run: |
+          if [[ "$ARM64_ONLY" == true ]]; then
+            ref="ghcr.io/<owner>/<app>:${VERSION}-arm64"
+            arch="$(docker buildx imagetools inspect "$ref" --format '{{.Image.Architecture}}')"
+            [[ "$arch" == arm64 ]] || { echo "::error::$ref is '$arch', not arm64" >&2; exit 1; }
+          else
+            ref="ghcr.io/<owner>/<app>:${VERSION}"
+            platforms="$(docker buildx imagetools inspect "$ref" --raw | jq -r '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort | join(",")')"
+            [[ "$platforms" == "linux/amd64,linux/arm64" ]] || { echo "::error::$ref lists '$platforms'" >&2; exit 1; }
+          fi
